@@ -27,14 +27,22 @@ From the project directory on the central server, copy the environment template.
 
 ```sh
 cp .env.example .env
+install -m 600 secrets.example.json secrets.json
 ```
 
-Set `WEBHOOK_SECRET` to a random secret shared with the agents. For Telegram alerts, supply both `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID`. For bot administration, set `TELEGRAM_ADMIN_IDS` to the comma-separated numeric Telegram IDs of the operators and assign each managed node its own secret.
+Set a random `WEBHOOK_SECRET` shared with the agents. Generate a separate random control token for each managed node with `openssl rand -hex 32`. On the central server, put the tokens in `secrets.json`:
 
-```dotenv
-WEBHOOK_SECRET=replace-with-a-random-secret
-CONTROL_NODE_TOKENS='{"de01":"replace-with-a-unique-node-secret"}'
+```json
+{
+  "WEBHOOK_SECRET": "replace-with-a-random-secret",
+  "CONTROL_NODE_TOKENS": {
+    "de01": "replace-with-a-unique-node-secret"
+  },
+  "TELEGRAM_TOKEN": "replace-with-the-bot-token"
+}
 ```
+
+Set `TELEGRAM_CHAT_ID` for alerts and `TELEGRAM_ADMIN_IDS` for bot administration in `.env`. The latter takes comma-separated numeric Telegram user IDs. Omit `TELEGRAM_TOKEN` when deploying without Telegram.
 
 Start the receiver alone with `docker compose --profile api up -d --build`. To include the bot, run:
 
@@ -60,17 +68,26 @@ If nginx runs in a container, use an upstream reachable from its network. The co
 
 ## 3. Start an agent
 
-On each node, copy `.env.example` to `.env` and set:
+On each node, copy `.env.example` to `.env` and create `secrets.json` with `install -m 600 secrets.example.json secrets.json`. Set these values in `.env`:
 
 ```dotenv
 NODE_ID=de01
 LOG_TZ=UTC
 DRY_RUN=true
 WEBHOOK_URL=https://alerts.example.org/vpn/events
-WEBHOOK_SECRET=replace-with-the-receiver-secret
 CONTROL_URL=https://alerts.example.org/guardion-control
-CONTROL_TOKEN=replace-with-this-nodes-secret
 ```
+
+Set these values in the node's `secrets.json`:
+
+```json
+{
+  "WEBHOOK_SECRET": "replace-with-the-receiver-secret",
+  "CONTROL_TOKEN": "replace-with-this-nodes-secret"
+}
+```
+
+Use the same webhook secret on all nodes and copy only the matching control token for each `NODE_ID`. For autonomous operation leave `CONTROL_TOKEN` unset.
 
 Use the time zone recorded in the Xray log for `LOG_TZ`. Set a unique `NODE_ID` on every node. `WEBHOOK_URL` must include the full HTTPS address and path. You can use your own webhook receiver if it accepts the agent's JSON POST and bearer token. Leave `CONTROL_URL` empty for autonomous operation.
 
@@ -92,7 +109,7 @@ For managed nodes, open the bot's private chat and run `/nodes` to confirm that 
 
 A new managed node starts with monitoring enabled and bans disabled. Paused agents still check for commands and deliver queued alerts. On resume, analysis starts at the end of the current log. A failed control request revokes the ban permission, and the permission expires within 30 seconds of the last renewal. Existing bans expire on their original schedule.
 
-To use an existing Redis or Valkey instance, set `VALKEY_URL` on the receiver and bot. When upgrading from SQLite-based node controls, stop the old central services before starting the new ones. Existing node settings migrate from the shared receiver database when the new service first connects.
+To use an existing Redis or Valkey instance, set `VALKEY_URL` in the central `.env`. Put it in `secrets.json` instead if the URL contains credentials. When upgrading from SQLite-based node controls, stop the old central services before starting the new ones. Existing node settings migrate from the shared receiver database when the new service first connects.
 
 ## Detection
 
@@ -111,7 +128,21 @@ These are initial thresholds defined in `detector.Limits`. Xray access entries m
 Set `DRY_RUN=false` and configure an `EXECUTOR`. Set `DEDICATED_IPS` to a comma-separated list of eligible client source addresses. An empty list disables bans. A wildcard (`*`) allows any source address to be considered. The agent skips IPs seen with multiple Xray users, but a shared IP can still be banned if only one user was observed. Each node can reserve up to three distinct IPs per 600 seconds. Managed nodes also require `/ban NODE on`.
 
 - **nftables** — Set `EXECUTOR=nft`. Prepare timeout-enabled sets `blocked4` and `blocked6` in the `inet guardion` table. Scope matching firewall rules to VPN ports. The agent needs host networking and `NET_ADMIN` to manage host rules. Its entries expire after 600 seconds.
-- **Remnawave** — Set `EXECUTOR=remnawave`, `REMNA_COMMAND_URL`, `REMNA_TOKEN`, and `REMNA_BODY_JSON` according to the installed panel's command contract. JSON string values `{ip}` and `{seconds}` are substituted with the client IP and the number `600`. Verify compatibility and expiration on a test node before using it in production.
+- **Remnawave** — Set `EXECUTOR=remnawave`, `REMNA_COMMAND_URL` and `REMNA_BODY_JSON` in `.env` according to the installed panel's command contract. Put `REMNA_TOKEN` in `secrets.json`. JSON string values `{ip}` and `{seconds}` are substituted with the client IP and the number `600`. Verify compatibility and expiration on a test node before using it in production.
+
+## Upgrade an existing installation
+
+After pulling the update, create `secrets.json` on the central server and each node. Move `WEBHOOK_SECRET`, `CONTROL_NODE_TOKENS`, `CONTROL_TOKEN`, `TELEGRAM_TOKEN`, and `REMNA_TOKEN` out of `.env` as applicable. Use a JSON object for `CONTROL_NODE_TOKENS`. Keep the existing values to preserve authentication. The file is ignored by Git and mounted read-only. Recreate the relevant services with their original Compose profiles:
+
+```sh
+# Central server with Telegram management
+docker compose --profile api --profile bot up -d --build --force-recreate receiver tgbot
+
+# Each VPN node
+docker compose --profile node up -d --build --force-recreate agent
+```
+
+Processes read the file at startup. Recreate the affected containers after changing secrets.
 
 ## Development
 
