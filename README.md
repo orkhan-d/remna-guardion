@@ -42,7 +42,7 @@ Set a random `WEBHOOK_SECRET` shared with the agents. Generate a separate random
 }
 ```
 
-Set `TELEGRAM_CHAT_ID` for alerts and `TELEGRAM_ADMIN_IDS` for bot administration in `.env`. The latter takes comma-separated numeric Telegram user IDs. Omit `TELEGRAM_TOKEN` when deploying without Telegram.
+Set `TELEGRAM_ADMIN_IDS` in the central `.env` to the comma-separated numeric Telegram user IDs. Every listed admin receives incident alerts in a private chat and can administer the bot. Each admin must first open the bot and press Start. Remove the legacy `TELEGRAM_CHAT_ID` setting when upgrading. Omit `TELEGRAM_TOKEN` when deploying without Telegram.
 
 Start the receiver alone with `docker compose --profile api up -d --build`. To include the bot, run:
 
