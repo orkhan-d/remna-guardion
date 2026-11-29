@@ -148,6 +148,39 @@ def post(url, body, token):
         return response.status
 
 
+def alert_text(body):
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return body[:3500]
+    if not isinstance(event, dict):
+        return body[:3500]
+    labels = {
+        "tcp_flood": "Всплеск TCP-соединений",
+        "ip_scan": "Возможный перебор адресов",
+        "port_scan": "Возможный перебор портов",
+    }
+    decisions = {
+        "dry_run": "Наблюдение без блокировки",
+        "observe": "Только наблюдение",
+        "ban_requested_600s": "Запрошен бан на 10 минут",
+        "circuit_open": "Достигнут лимит банов",
+        "execution_unconfirmed": "Исполнение бана не подтверждено",
+    }
+    return "\n".join(
+        [
+            labels.get(event.get("detector"), "Событие Guardion")
+            if isinstance(event.get("detector"), str)
+            else "Событие Guardion",
+            f"Нода: {event.get('node', '—')} · Пользователь: {event.get('user', '—')}",
+            f"Источник: {event.get('source', '—')} · Цель: {event.get('target', '—')}",
+            f"Значение детектора: {event.get('count', '—')} · Сессий за последнее окно: {event.get('sessions', '—')}",
+            f"Окон подряд: {event.get('windows', '—')}",
+            decisions.get(str(event.get("decision")), "Решение не указано"),
+        ]
+    )[:3500]
+
+
 def notify_admins(db):
     admins = sorted(telegram_admin_ids())
     if not admins:
@@ -164,7 +197,7 @@ def notify_admins(db):
         ).fetchall()
         for eid, body in pending:
             try:
-                post(url, json.dumps({"chat_id": admin, "text": body}), "")
+                post(url, json.dumps({"chat_id": admin, "text": alert_text(body)}), "")
             except OSError as exc:
                 logger.warning(
                     "Telegram delivery pending for admin %s (%s)",

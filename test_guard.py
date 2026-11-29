@@ -150,7 +150,7 @@ def test_bot_buttons_check_admin_and_set_explicit_state(monkeypatch):
     for _ in range(2):
         method, payload = tgbot.handle_update(update, {1})
         assert method == "editMessageText"
-        assert "Баны: запрошено вкл · агент выкл" in payload["text"]
+        assert "Блокировки: выключены\n   Запрошено включение" in payload["text"]
     assert state["bans"] == "1"
 
 

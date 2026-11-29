@@ -40,7 +40,8 @@ def command(store, text):
                 if data
             ]
         return (
-            "\n\n".join(describe(row) for row in rows) or "Пока нет подключённых нод."
+            "\n\n".join(describe(row) for row in rows)
+            or "Ждём первую ноду. Запусти агент и нажми «Обновить»."
         )
     if len(args) in (2, 3):
         verb, node = args[:2]
@@ -81,7 +82,11 @@ def panel(store, action="list", key="0"):
             navigation.append(button("Далее →", f"list:{page + 1}"))
         rows.append(navigation)
         title = f"RemnaGuardion · нод: {len(names)}"
-        hint = "Выбери ноду." if names else "Пока нет подключённых нод."
+        hint = (
+            "Выбери ноду."
+            if names
+            else "Ждём первую ноду. Запусти агент и нажми «Обновить»."
+        )
         return title + "\n" + hint, rows
 
     node = next((name for name in names if node_key(name) == key), None)
@@ -107,22 +112,30 @@ def panel(store, action="list", key="0"):
     rows = []
     for label, field, prefix in (
         ("Наблюдение", "enabled", "guard"),
-        ("Баны", "bans", "ban"),
+        ("Блокировки", "bans", "ban"),
     ):
         desired = bool(int(row[field]))
         actual = bool(int(row["actual_" + field]))
-        lines.append(
-            f"{label}: запрошено {'вкл' if desired else 'выкл'} · агент {'вкл' if actual else 'выкл'}"
-        )
+        state = "включено" if actual else "выключено"
+        if field == "bans":
+            state = "разрешены" if actual else "выключены"
+        lines.append(f"{label}: {state}")
+        if desired != actual:
+            lines.append(
+                "   Запрошено включение" if desired else "   Запрошено отключение"
+            )
         rows.append(
             [
                 button(
-                    f"{'Выключить' if desired else 'Включить'} · {label.lower()}",
+                    f"{'Выключить' if desired else 'Включить'} {label.lower()}",
                     f"{prefix}-{'off' if desired else 'on'}:{key}",
                 )
             ]
         )
-    lines.append("Разрешение банов зависит от настроек агента, включая DRY_RUN.")
+    if int(row["bans"]) and not int(row["actual_bans"]):
+        lines.append(
+            "Если блокировки остаются выключенными, проверь наблюдение, DRY_RUN и настройки исполнителя."
+        )
     rows.append([button("← К списку", "list:0"), button("↻ Обновить", "node:" + key)])
     return "\n".join(lines), rows
 
