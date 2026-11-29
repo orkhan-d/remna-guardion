@@ -4,6 +4,19 @@ RemnaGuardion monitors Remnawave nodes for suspicious outbound TCP activity. It 
 
 **Dry run is enabled by default.** Detection, incident storage, and notifications work while automatic bans are disabled.
 
+## Quick start
+
+Start with one VPN node in dry-run mode. You need a Linux node running Remnawave with Xray access logging enabled, Docker Compose v2, and an HTTPS endpoint for incident reports. For the bundled Telegram interface, run the receiver and bot on a central server.
+
+```sh
+git clone https://github.com/orkhan-d/remna-guardion.git
+cd remna-guardion
+```
+
+1. [Prepare the access log](#1-prepare-the-nodes).
+2. [Configure the receiver and Telegram bot](#2-start-the-central-receiver).
+3. [Start the first agent](#3-start-an-agent), open the bot, and choose the node under `/nodes`.
+
 ## Services
 
 | Service | Where it runs | Purpose |
@@ -152,3 +165,14 @@ Use Python 3.14 and uv.
 uv run pytest
 uv run ruff check .
 ```
+
+
+## Contributing
+
+For a bug report, include the affected service, commit or version, steps to reproduce, and expected and observed behavior. For detection issues, include anonymized access-log examples that preserve timestamps, protocols, and destination patterns. Remove client identifiers, tokens, and private keys before sharing.
+
+For a pull request, describe the behavior change, run the development checks above, and include a regression test when fixing a detector or delivery bug.
+
+## License
+
+This repository currently has no license file. Contact the maintainer about reuse or redistribution.
