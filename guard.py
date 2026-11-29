@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from control import AgentControl, heartbeat
 from detector import Detector, parse
+from secret_config import load_secrets, require_secret, secret
 
 logger = logging.getLogger(__name__)
 DB = os.getenv("DB_PATH", "guardion.sqlite3")
@@ -119,7 +120,7 @@ def execute_ban(ip):
         post(
             os.environ["REMNA_COMMAND_URL"],
             json.dumps(render(template)),
-            os.environ["REMNA_TOKEN"],
+            secret("REMNA_TOKEN", ""),
         )
     else:
         raise ValueError("Missing executor")
@@ -160,13 +161,13 @@ def deliver(receiver=False):
                         )
                         post(
                             "https://api.telegram.org/bot"
-                            + os.environ["TELEGRAM_TOKEN"]
+                            + secret("TELEGRAM_TOKEN", "")
                             + "/sendMessage",
                             message,
                             "",
                         )
                     else:
-                        post(URL, body, os.environ["WEBHOOK_SECRET"])
+                        post(URL, body, secret("WEBHOOK_SECRET", ""))
                     with db:
                         db.execute("UPDATE events SET sent=1 WHERE id=?", (eid,))
             finally:
@@ -184,7 +185,7 @@ class Receiver(BaseHTTPRequestHandler):
             return self.send_error(404)
         if not hmac.compare_digest(
             self.headers.get("Authorization", "").encode(),
-            ("Bearer " + os.environ["WEBHOOK_SECRET"]).encode(),
+            ("Bearer " + secret("WEBHOOK_SECRET", "")).encode(),
         ):
             return self.send_error(401)
         try:
@@ -295,25 +296,29 @@ def follow(control=None):
 
 
 if __name__ == "__main__":
-    if not os.getenv("WEBHOOK_SECRET"):
-        sys.exit("Configure WEBHOOK_SECRET")
+    load_secrets()
+    require_secret("WEBHOOK_SECRET")
+    if (
+        os.getenv("EXECUTOR") == "remnawave"
+        and os.getenv("DRY_RUN", "true").lower() == "false"
+    ):
+        require_secret("REMNA_TOKEN")
     receiver = sys.argv[1:] == ["receiver"]
     if not receiver and (not URL.startswith("https://") or not urlsplit(URL).hostname):
         sys.exit("Set WEBHOOK_URL to the full HTTPS webhook URL in .env")
     if receiver or NODE:
-        if not receiver or os.getenv("TELEGRAM_TOKEN"):
+        if not receiver or secret("TELEGRAM_TOKEN"):
             Thread(target=deliver, args=(receiver,), daemon=True).start()
         if receiver:
             ThreadingHTTPServer(("0.0.0.0", 8080), Receiver).serve_forever()
         else:
             control = None
             if os.getenv("CONTROL_URL"):
-                if not os.getenv("CONTROL_TOKEN"):
-                    sys.exit("Configure CONTROL_TOKEN")
+                require_secret("CONTROL_TOKEN")
                 control = AgentControl(
                     os.environ["CONTROL_URL"],
                     NODE,
-                    os.environ["CONTROL_TOKEN"],
+                    secret("CONTROL_TOKEN", ""),
                     DB + ".enabled",
                 )
                 Thread(target=control.run, daemon=True).start()

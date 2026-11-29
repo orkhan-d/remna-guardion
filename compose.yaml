@@ -12,8 +12,15 @@ services:
     restart: unless-stopped
     env_file: ${GUARD_ENV_FILE:-.env}
     environment:
+      SECRETS_FILE: /run/guardion/secrets.json
       DB_PATH: /data/agent.sqlite3
     volumes:
+      - type: bind
+        source: ./secrets.json
+        target: /run/guardion/secrets.json
+        read_only: true
+        bind:
+          create_host_path: false
       - /var/log/remnanode:/var/log/remnanode:ro
       - agent-data:/data
   receiver:
@@ -24,10 +31,17 @@ services:
     restart: unless-stopped
     env_file: ${GUARD_ENV_FILE:-.env}
     environment:
+      SECRETS_FILE: /run/guardion/secrets.json
       DB_PATH: /data/receiver.sqlite3
     ports:
       - "127.0.0.1:8787:8080"
     volumes:
+      - type: bind
+        source: ./secrets.json
+        target: /run/guardion/secrets.json
+        read_only: true
+        bind:
+          create_host_path: false
       - receiver-data:/data
   tgbot:
     depends_on: [valkey]
@@ -37,8 +51,15 @@ services:
     restart: unless-stopped
     env_file: ${GUARD_ENV_FILE:-.env}
     environment:
+      SECRETS_FILE: /run/guardion/secrets.json
       DB_PATH: /data/receiver.sqlite3
     volumes:
+      - type: bind
+        source: ./secrets.json
+        target: /run/guardion/secrets.json
+        read_only: true
+        bind:
+          create_host_path: false
       - receiver-data:/data
 volumes:
   agent-data:

@@ -71,7 +71,7 @@ def test_webhook_retries(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     monkeypatch.setattr(guard, "DB", str(tmp_path / "db"))
-    monkeypatch.setenv("WEBHOOK_SECRET", "test-secret")
+    monkeypatch.setattr(guard, "secret", lambda key, default=None: "test-secret")
     handler = object.__new__(guard.Receiver)
     handler.path = "/ddos-webhook"
     handler.send_response = Mock()

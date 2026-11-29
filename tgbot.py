@@ -7,6 +7,7 @@ from contextlib import closing
 from redis import RedisError
 
 from control import ERRORS, INDEX, PREFIX, registry, request_json
+from secret_config import require_secret
 
 BOT_ERRORS = (*ERRORS, RedisError)
 
@@ -54,7 +55,7 @@ def command(store, text):
 
 
 def main():
-    token = os.environ["TELEGRAM_TOKEN"]
+    token = require_secret("TELEGRAM_TOKEN")
     admins = {int(x) for x in os.environ["TELEGRAM_ADMIN_IDS"].split(",")}
     if not token or not admins:
         raise SystemExit("Configure TELEGRAM_TOKEN and TELEGRAM_ADMIN_IDS")

@@ -15,6 +15,8 @@ from threading import Lock
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from secret_config import secret
+
 ERRORS = (
     OSError,
     ValueError,
@@ -52,7 +54,7 @@ def registry():
     from redis import Redis
 
     store = Redis.from_url(
-        os.getenv("VALKEY_URL", "redis://valkey:6379/0"),
+        secret("VALKEY_URL") or os.getenv("VALKEY_URL", "redis://valkey:6379/0"),
         decode_responses=True,
         socket_timeout=3,
         socket_connect_timeout=3,
@@ -113,7 +115,7 @@ def heartbeat(handler):
         node = data["node"]
         if not isinstance(node, str) or not NODE_NAME.fullmatch(node):
             raise ValueError
-        tokens = json.loads(os.getenv("CONTROL_NODE_TOKENS", "{}"))
+        tokens = secret("CONTROL_NODE_TOKENS", {})
         token = tokens.get(node)
         if not token or not hmac.compare_digest(
             handler.headers.get("Authorization", "").encode(),
