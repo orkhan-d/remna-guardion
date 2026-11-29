@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from control import AgentControl, heartbeat
 from detector import Detector, parse
-from secret_config import load_secrets, require_secret, secret
+from secret_config import load_secrets, require_secret, secret, telegram_admin_ids
 
 logger = logging.getLogger(__name__)
 DB = os.getenv("DB_PATH", "guardion.sqlite3")
@@ -30,6 +30,7 @@ def database():
     db = sqlite3.connect(DB, timeout=5)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, body TEXT NOT NULL, sent INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS telegram_delivery(event_id TEXT, admin_id INTEGER, PRIMARY KEY(event_id, admin_id));
         CREATE INDEX IF NOT EXISTS pending_events ON events(sent) WHERE sent=0;
         CREATE TABLE IF NOT EXISTS reservations(ip TEXT PRIMARY KEY, ts INTEGER NOT NULL);
     """)
@@ -147,27 +148,56 @@ def post(url, body, token):
         return response.status
 
 
+def notify_admins(db):
+    admins = sorted(telegram_admin_ids())
+    if not admins:
+        return
+    url = "https://api.telegram.org/bot" + secret("TELEGRAM_TOKEN", "") + "/sendMessage"
+    recipients = ",".join("?" for _ in admins)
+    for admin in admins:
+        pending = db.execute(
+            """SELECT id,body FROM events
+               WHERE sent=0 AND NOT EXISTS (
+                   SELECT 1 FROM telegram_delivery WHERE event_id=events.id AND admin_id=?
+               ) ORDER BY rowid LIMIT 30""",
+            (admin,),
+        ).fetchall()
+        for eid, body in pending:
+            try:
+                post(url, json.dumps({"chat_id": admin, "text": body}), "")
+            except OSError as exc:
+                logger.warning(
+                    "Telegram delivery pending for admin %s (%s)",
+                    admin,
+                    type(exc).__name__,
+                )
+                continue
+            with db:
+                db.execute(
+                    "INSERT OR IGNORE INTO telegram_delivery VALUES (?,?)", (eid, admin)
+                )
+                db.execute(
+                    f"""UPDATE events SET sent=1 WHERE id=? AND (
+                        SELECT count(*) FROM telegram_delivery
+                        WHERE event_id=? AND admin_id IN ({recipients})
+                    )=?""",
+                    (eid, eid, *admins, len(admins)),
+                )
+
+
 def deliver(receiver=False):
     while True:
         try:
             db = database()
             try:
+                if receiver:
+                    notify_admins(db)
+                    time.sleep(5)
+                    continue
                 for eid, body in db.execute(
                     "SELECT id,body FROM events WHERE sent=0 AND json_extract(body,'$.decision') IS NOT 'reserved' ORDER BY rowid LIMIT 30"
                 ).fetchall():
-                    if receiver:
-                        message = json.dumps(
-                            {"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": body}
-                        )
-                        post(
-                            "https://api.telegram.org/bot"
-                            + secret("TELEGRAM_TOKEN", "")
-                            + "/sendMessage",
-                            message,
-                            "",
-                        )
-                    else:
-                        post(URL, body, secret("WEBHOOK_SECRET", ""))
+                    post(URL, body, secret("WEBHOOK_SECRET", ""))
                     with db:
                         db.execute("UPDATE events SET sent=1 WHERE id=?", (eid,))
             finally:

@@ -109,3 +109,74 @@ def test_remote_controls(tmp_path, monkeypatch):
     agent.sync()
     assert not agent.enabled and not agent.bans()
     assert not AgentControl(agent.url, "de", "token", agent.path).enabled
+
+
+def test_bot_buttons_check_admin_and_set_explicit_state(monkeypatch):
+    import tgbot
+
+    node = "n" * 64
+    state = {
+        "seen": "0",
+        "enabled": "1",
+        "bans": "0",
+        "actual_enabled": "1",
+        "actual_bans": "0",
+    }
+
+    class Store:
+        def smembers(self, key):
+            return {node}
+
+        def hgetall(self, key):
+            return state.copy()
+
+        def hset(self, key, field, value):
+            state[field] = str(value)
+
+    store = Store()
+    monkeypatch.setattr(tgbot, "registry", lambda: store)
+    _, rows = tgbot.panel(store, "node", tgbot.node_key(node))
+    data = rows[1][0]["callback_data"]
+    assert len(data.encode()) <= 64
+    update = {
+        "callback_query": {
+            "data": data,
+            "from": {"id": 1},
+            "message": {"chat": {"id": 1, "type": "private"}, "message_id": 2},
+        }
+    }
+    assert tgbot.handle_update(update, {3}) is None
+    assert state["bans"] == "0"
+    for _ in range(2):
+        method, payload = tgbot.handle_update(update, {1})
+        assert method == "editMessageText"
+        assert "Баны: запрошено вкл · агент выкл" in payload["text"]
+    assert state["bans"] == "1"
+
+
+def test_telegram_retries_only_failed_admin(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr(guard, "DB", str(tmp_path / "events.db"))
+    monkeypatch.setattr(guard, "secret", lambda *args: "test-token")
+    monkeypatch.setenv("TELEGRAM_ADMIN_IDS", "1, 2, 2")
+    calls = []
+
+    def send(url, body, token):
+        admin = json.loads(body)["chat_id"]
+        calls.append(admin)
+        if calls == [1]:
+            raise OSError
+
+    monkeypatch.setattr(guard, "post", send)
+    db = guard.database()
+    db.execute("INSERT INTO events(id,body) VALUES ('event','alert')")
+    db.commit()
+    guard.notify_admins(db)
+    assert calls == [1, 2]
+    assert db.execute("SELECT sent FROM events").fetchone() == (0,)
+    guard.notify_admins(db)
+    guard.notify_admins(db)
+    assert calls == [1, 2, 1]
+    assert db.execute("SELECT sent FROM events").fetchone() == (1,)
+    db.close()

@@ -37,3 +37,11 @@ def require_secret(key):
     if not value:
         raise SystemExit(f"Set {key} in secrets.json")
     return value
+
+
+def telegram_admin_ids():
+    return {
+        int(value.strip())
+        for value in os.getenv("TELEGRAM_ADMIN_IDS", "").split(",")
+        if value.strip()
+    }

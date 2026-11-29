@@ -1,13 +1,15 @@
+import hashlib
 import logging
 import os
 import sqlite3
 import time
 from contextlib import closing
+from urllib.error import HTTPError
 
 from redis import RedisError
 
 from control import ERRORS, INDEX, PREFIX, registry, request_json
-from secret_config import require_secret
+from secret_config import require_secret, telegram_admin_ids
 
 BOT_ERRORS = (*ERRORS, RedisError)
 
@@ -54,9 +56,127 @@ def command(store, text):
     return "/nodes\n/status NODE\n/guard NODE on|off\n/ban NODE on|off"
 
 
+def button(label, data):
+    return {"text": label, "callback_data": data}
+
+
+def node_key(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:32]
+
+
+def panel(store, action="list", key="0"):
+    names = sorted(store.smembers(INDEX))
+    if action == "list":
+        page = min(int(key), max(0, (len(names) - 1) // 8))
+        start = page * 8
+        rows = [
+            [button(name, "node:" + node_key(name))]
+            for name in names[start : start + 8]
+        ]
+        navigation = []
+        if page:
+            navigation.append(button("← Назад", f"list:{page - 1}"))
+        navigation.append(button("↻ Обновить", f"list:{page}"))
+        if start + 8 < len(names):
+            navigation.append(button("Далее →", f"list:{page + 1}"))
+        rows.append(navigation)
+        title = f"RemnaGuardion · нод: {len(names)}"
+        hint = "Выбери ноду." if names else "Пока нет подключённых нод."
+        return title + "\n" + hint, rows
+
+    node = next((name for name in names if node_key(name) == key), None)
+    row = store.hgetall(PREFIX + node) if node else {}
+    if not row:
+        return "Нода не найдена.", [[button("← К списку", "list:0")]]
+    settings = {
+        "guard-on": ("enabled", 1),
+        "guard-off": ("enabled", 0),
+        "ban-on": ("bans", 1),
+        "ban-off": ("bans", 0),
+    }
+    if action in settings:
+        field, value = settings[action]
+        store.hset(PREFIX + node, field, value)
+        row[field] = value
+
+    age = max(0, int(time.time()) - int(row["seen"]))
+    lines = [
+        node,
+        f"Последняя связь: {age} с назад" + (" · данные устарели" if age > 30 else ""),
+    ]
+    rows = []
+    for label, field, prefix in (
+        ("Наблюдение", "enabled", "guard"),
+        ("Баны", "bans", "ban"),
+    ):
+        desired = bool(int(row[field]))
+        actual = bool(int(row["actual_" + field]))
+        lines.append(
+            f"{label}: запрошено {'вкл' if desired else 'выкл'} · агент {'вкл' if actual else 'выкл'}"
+        )
+        rows.append(
+            [
+                button(
+                    f"{'Выключить' if desired else 'Включить'} · {label.lower()}",
+                    f"{prefix}-{'off' if desired else 'on'}:{key}",
+                )
+            ]
+        )
+    lines.append("Разрешение банов зависит от настроек агента, включая DRY_RUN.")
+    rows.append([button("← К списку", "list:0"), button("↻ Обновить", "node:" + key)])
+    return "\n".join(lines), rows
+
+
+def handle_update(update, admins):
+    callback = update.get("callback_query")
+    msg = callback.get("message", {}) if callback else update.get("message", {})
+    chat = msg.get("chat", {})
+    sender = (callback or msg).get("from", {}).get("id")
+    if (
+        chat.get("type") != "private"
+        or sender not in admins
+        or sender != chat.get("id")
+    ):
+        return None
+
+    payload = {"chat_id": chat["id"]}
+    method = "sendMessage"
+    if callback:
+        action, _, key = callback.get("data", "").partition(":")
+        if (
+            action == "list"
+            and key.isascii()
+            and key.isdecimal()
+            and len(key) <= 6
+            or action in ("node", "guard-on", "guard-off", "ban-on", "ban-off")
+            and len(key) == 32
+        ):
+            text, rows = panel(registry(), action, key)
+        else:
+            return None
+        method = "editMessageText"
+        payload["message_id"] = msg["message_id"]
+    elif isinstance(msg.get("text"), str):
+        text = msg["text"].strip()
+        rows = None
+        if time.time() - msg["date"] >= 120:
+            text = "Команда устарела. Отправьте её повторно."
+        elif text in ("/start", "/nodes"):
+            text, rows = panel(registry())
+        else:
+            text = command(registry(), text)
+    else:
+        return None
+
+    payload["text"] = text
+    if rows:
+        payload["reply_markup"] = {"inline_keyboard": rows}
+    return method, payload
+
+
 def main():
     token = require_secret("TELEGRAM_TOKEN")
-    admins = {int(x) for x in os.environ["TELEGRAM_ADMIN_IDS"].split(",")}
+    admins = telegram_admin_ids()
     if not token or not admins:
         raise SystemExit("Configure TELEGRAM_TOKEN and TELEGRAM_ADMIN_IDS")
     api = f"https://api.telegram.org/bot{token}/"
@@ -72,38 +192,34 @@ def main():
                     {
                         "offset": row[0] if row else 0,
                         "timeout": 20,
-                        "allowed_updates": ["message"],
+                        "allowed_updates": ["message", "callback_query"],
                     },
                     timeout=30,
                 )
                 for update in updates["result"]:
-                    msg = update.get("message", {})
-                    chat = msg.get("chat", {})
-                    reply = ""
+                    callback = update.get("callback_query")
                     with db:
-                        if (
-                            chat.get("type") == "private"
-                            and chat.get("id") in admins
-                            and msg.get("from", {}).get("id") == chat["id"]
-                            and isinstance(msg.get("text"), str)
-                        ):
-                            reply = (
-                                command(registry(), msg["text"])
-                                if time.time() - msg["date"] < 120
-                                else "Команда устарела. Отправьте её повторно."
-                            )
+                        response = handle_update(update, admins)
                         db.execute(
                             "INSERT OR REPLACE INTO bot_cursor VALUES(1,?)",
                             (update["update_id"] + 1,),
                         )
-                    for start in range(0, len(reply), 3500):
+                    if callback:
                         request_json(
-                            api + "sendMessage",
-                            {
-                                "chat_id": chat["id"],
-                                "text": reply[start : start + 3500],
-                            },
+                            api + "answerCallbackQuery",
+                            {"callback_query_id": callback["id"]},
                         )
+                    if response:
+                        method, payload = response
+                        try:
+                            request_json(api + method, payload)
+                        except HTTPError as exc:
+                            if (
+                                method != "editMessageText"
+                                or exc.code != 400
+                                or b"message is not modified" not in exc.read(4096)
+                            ):
+                                raise
             except BOT_ERRORS as exc:
                 logging.getLogger(__name__).warning(
                     "Telegram unavailable (%s)", type(exc).__name__
