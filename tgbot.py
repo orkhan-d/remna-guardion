@@ -70,10 +70,24 @@ def panel(store, action="list", key="0"):
     if action == "list":
         page = min(int(key), max(0, (len(names) - 1) // 8))
         start = page * 8
-        rows = [
-            [button(name, "node:" + node_key(name))]
-            for name in names[start : start + 8]
-        ]
+        visible = names[start : start + 8]
+        rows = []
+        now = int(time.time())
+        with store.pipeline(transaction=False) as pipe:
+            for name in visible:
+                pipe.hmget(PREFIX + name, "seen", "actual_enabled", "actual_bans")
+            for name, (seen, enabled, bans) in zip(
+                visible, pipe.execute(), strict=True
+            ):
+                if seen is None or now - int(seen) > 30:
+                    status = "⚪ Нет связи"
+                elif not int(enabled or 0):
+                    status = "⏸ Пауза"
+                elif int(bans or 0):
+                    status = "🛡 Блокировки"
+                else:
+                    status = "🟢 Наблюдение"
+                rows.append([button(f"{name} · {status}", "node:" + node_key(name))])
         navigation = []
         if page:
             navigation.append(button("← Назад", f"list:{page - 1}"))
@@ -83,7 +97,7 @@ def panel(store, action="list", key="0"):
         rows.append(navigation)
         title = f"RemnaGuardion · нод: {len(names)}"
         hint = (
-            "Выбери ноду."
+            "Нажми на ноду, чтобы посмотреть детали или изменить режим."
             if names
             else "Ждём первую ноду. Запусти агент и нажми «Обновить»."
         )
@@ -174,7 +188,7 @@ def handle_update(update, admins):
         rows = None
         if time.time() - msg["date"] >= 120:
             text = "Команда устарела. Отправьте её повторно."
-        elif text in ("/start", "/nodes"):
+        elif text in ("/start", "/nodes", "/help"):
             text, rows = panel(registry())
         else:
             text = command(registry(), text)
