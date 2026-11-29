@@ -1,0 +1,46 @@
+services:
+  valkey:
+    profiles: [api, bot]
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - valkey-data:/data
+  agent:
+    profiles: [node]
+    build: .
+    restart: unless-stopped
+    env_file: ${GUARD_ENV_FILE:-.env}
+    environment:
+      DB_PATH: /data/agent.sqlite3
+    volumes:
+      - /var/log/remnanode:/var/log/remnanode:ro
+      - agent-data:/data
+  receiver:
+    depends_on: [valkey]
+    profiles: [api]
+    build: .
+    command: [receiver]
+    restart: unless-stopped
+    env_file: ${GUARD_ENV_FILE:-.env}
+    environment:
+      DB_PATH: /data/receiver.sqlite3
+    ports:
+      - "127.0.0.1:8787:8080"
+    volumes:
+      - receiver-data:/data
+  tgbot:
+    depends_on: [valkey]
+    profiles: [bot]
+    build: .
+    entrypoint: ["python", "-u", "tgbot.py"]
+    restart: unless-stopped
+    env_file: ${GUARD_ENV_FILE:-.env}
+    environment:
+      DB_PATH: /data/receiver.sqlite3
+    volumes:
+      - receiver-data:/data
+volumes:
+  agent-data:
+  receiver-data:
+  valkey-data:
